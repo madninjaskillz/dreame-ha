@@ -42,6 +42,7 @@ from .const import (
 
 from .coordinator import DreameMowerDataUpdateCoordinator
 from .entity import DreameMowerEntity, DreameMowerEntityDescription
+from .mova_map import fetch_latest_map_json, is_mower_json_map, render_map_png
 from .dreame.const import (
     STATE_UNKNOWN,
     STATUS_CODE_TO_NAME,
@@ -475,6 +476,10 @@ class DreameMowerCameraEntity(DreameMowerEntity, Camera):
         self._device_active = None
         self._error = None
         self._proxy_renderer = None
+        # Saved-map support for mowers that publish a cloud JSON record instead
+        # of the protobuf map stream (see mova_map). Populated on demand.
+        self._mova_image = None
+        self._mova_last_fetch = 0
 
         if description.map_type == DreameMowerMapType.JSON_MAP_DATA:
             self._renderer = DreameMowerMapDataJsonRenderer()
@@ -578,7 +583,43 @@ class DreameMowerCameraEntity(DreameMowerEntity, Camera):
             self._state = STATE_UNAVAILABLE
         self.async_write_ha_state()
 
+    async def _async_refresh_mova_map(self) -> None:
+        """Fetch + render the cloud JSON map for mowers, throttled.
+
+        Used only when the standard (protobuf) map pipeline has no data and the
+        device is a mower that publishes cleaning-record JSON. Keeps the last
+        successfully rendered image on transient failures.
+        """
+        now = time.time()
+        if self._mova_image is not None and (now - self._mova_last_fetch) < 55:
+            return
+        self._mova_last_fetch = now
+        cloud = getattr(getattr(self.device, "_protocol", None), "cloud", None)
+        if cloud is None or not cloud.logged_in:
+            return
+
+        def _work():
+            map_json = fetch_latest_map_json(cloud)
+            return render_map_png(map_json) if map_json else None
+
+        try:
+            image = await self.hass.async_add_executor_job(_work)
+        except Exception as ex:  # pragma: no cover - defensive
+            _LOGGER.debug("MOVA map refresh failed: %s", ex)
+            return
+        if image:
+            self._mova_image = image
+
     async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
+        if (
+            self.map_index == 0
+            and not self.wifi_map
+            and self._map_data is None
+            and is_mower_json_map(self.device)
+        ):
+            await self._async_refresh_mova_map()
+            if self._mova_image is not None:
+                return self._mova_image
         if self._should_poll is True:
             self._should_poll = False
             now = time.time()
