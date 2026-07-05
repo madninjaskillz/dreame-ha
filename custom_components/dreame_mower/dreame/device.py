@@ -358,6 +358,30 @@ class DreameMowerDevice:
             if not isinstance(prop, dict):
                 continue
             did = int(prop["did"])
+            if did not in DreameMowerProperty._value2member_map_:
+                # Some cloud accounts (notably MOVA mowers such as the ViAX /
+                # LiDAX series, e.g. mova.mower.g2420b) return the device id in
+                # every property's "did" field instead of the property id, so
+                # the raw "did" is not a valid DreameMowerProperty and blows up
+                # setup with "<device id> is not a valid DreameMowerProperty".
+                # The siid/piid are still correct, so recover the real property
+                # from the property mapping and use its value as the did.
+                resolved = None
+                siid = prop.get("siid")
+                piid = prop.get("piid")
+                if siid is not None and piid is not None:
+                    for _p, _m in self.property_mapping.items():
+                        if (
+                            "aiid" not in _m
+                            and _m.get("siid") == siid
+                            and _m.get("piid") == piid
+                        ):
+                            resolved = int(_p.value)
+                            break
+                if resolved is None:
+                    continue
+                did = resolved
+                prop["did"] = did
             if prop["code"] == 0 and "value" in prop:
                 value = prop["value"]
                 if did in self._dirty_data:

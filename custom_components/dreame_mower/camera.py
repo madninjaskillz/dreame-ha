@@ -429,6 +429,23 @@ class DreameMowerCameraEntity(DreameMowerEntity, Camera):
 
     _unrecorded_attributes = frozenset(CAMERA_UNRECORDED_ATTRIBUTES)
 
+    # This entity serves rendered PNG map frames, not a WebRTC stream. Newer
+    # Home Assistant camera base classes (2024.x+) expect WebRTC provider
+    # attributes that are set in Camera.__init__ -- but this hand-rolled
+    # subclass initialises the Camera side manually (super().__init__ resolves
+    # to DreameMowerEntity and never chains to Camera.__init__), so those
+    # attributes are missing and adding the entity fails with
+    # "object has no attribute '_webrtc_provider'". Declare them as class
+    # attributes and skip provider discovery entirely.
+    _webrtc_provider = None
+    _legacy_webrtc_provider = None
+    _supports_native_sync_webrtc = False
+    _supports_native_async_webrtc = False
+
+    async def async_refresh_providers(self, *, write_state: bool = True) -> None:
+        """No-op: a PNG map camera has no WebRTC providers to refresh."""
+        return None
+
     def __init__(
         self,
         coordinator: DreameMowerDataUpdateCoordinator,
