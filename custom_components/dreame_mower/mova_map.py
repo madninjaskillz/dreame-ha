@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+from datetime import datetime, timezone
 from io import BytesIO
 
 _LOGGER = logging.getLogger(__name__)
@@ -110,6 +112,57 @@ def fetch_latest_map_json(cloud) -> dict | None:
     except Exception as ex:  # pragma: no cover - network/parse errors
         _LOGGER.debug("MOVA map: download/parse failed for %s: %s", object_name, ex)
         return None
+
+
+def parse_clean_record(record: dict | None) -> dict | None:
+    """Extract a per-run summary from a cleaning-record JSON object.
+
+    Returns only fields with unambiguous meaning (times and areas); result and
+    stop-reason codes are left out rather than guessed at.
+    """
+    if not record:
+        return None
+    start = record.get("start")
+    end = record.get("end")
+    duration_min = None
+    completed = None
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)) and end >= start:
+        duration_min = round((end - start) / 60, 1)
+    if isinstance(end, (int, float)) and end > 0:
+        completed = datetime.fromtimestamp(end, tz=timezone.utc)
+    faults = record.get("faults") or []
+    return {
+        "mowed_area": record.get("areas"),
+        "lawn_area": record.get("map_area"),
+        "duration_min": duration_min,
+        "completed": completed,
+        "fault_count": len(faults) if isinstance(faults, list) else 0,
+        "faults": faults,
+        "map_name": record.get("map_name"),
+    }
+
+
+def refresh_device_map(device, min_interval: int = 55) -> None:
+    """Fetch the latest cloud map + record and cache it on the device.
+
+    Stores ``device.mova_map_json`` (raw geometry for the camera) and
+    ``device.mova_last_mow`` (parsed summary for sensors). Throttled by
+    ``min_interval`` seconds. Blocking (cloud I/O) — call in an executor.
+    """
+    now = time.time()
+    if (
+        getattr(device, "mova_map_json", None) is not None
+        and (now - getattr(device, "_mova_map_ts", 0)) < min_interval
+    ):
+        return
+    cloud = getattr(getattr(device, "_protocol", None), "cloud", None)
+    if cloud is None or not getattr(cloud, "logged_in", False):
+        return
+    map_json = fetch_latest_map_json(cloud)
+    if map_json:
+        device.mova_map_json = map_json
+        device.mova_last_mow = parse_clean_record(map_json)
+        device._mova_map_ts = now
 
 
 def render_map_png(map_json: dict | None, max_px: int = 1024) -> bytes | None:

@@ -42,7 +42,7 @@ from .const import (
 
 from .coordinator import DreameMowerDataUpdateCoordinator
 from .entity import DreameMowerEntity, DreameMowerEntityDescription
-from .mova_map import fetch_latest_map_json, is_mower_json_map, render_map_png
+from .mova_map import is_mower_json_map, refresh_device_map, render_map_png
 from .dreame.const import (
     STATE_UNKNOWN,
     STATUS_CODE_TO_NAME,
@@ -584,31 +584,30 @@ class DreameMowerCameraEntity(DreameMowerEntity, Camera):
         self.async_write_ha_state()
 
     async def _async_refresh_mova_map(self) -> None:
-        """Fetch + render the cloud JSON map for mowers, throttled.
+        """Refresh + render the cloud JSON map for mowers.
 
         Used only when the standard (protobuf) map pipeline has no data and the
-        device is a mower that publishes cleaning-record JSON. Keeps the last
-        successfully rendered image on transient failures.
+        device is a mower that publishes cleaning-record JSON. The fetch is
+        shared/throttled via mova_map.refresh_device_map; the render is redone
+        only when the underlying record changes. Keeps the last good image on
+        transient failures.
         """
-        now = time.time()
-        if self._mova_image is not None and (now - self._mova_last_fetch) < 55:
-            return
-        self._mova_last_fetch = now
-        cloud = getattr(getattr(self.device, "_protocol", None), "cloud", None)
-        if cloud is None or not cloud.logged_in:
-            return
-
-        def _work():
-            map_json = fetch_latest_map_json(cloud)
-            return render_map_png(map_json) if map_json else None
-
         try:
-            image = await self.hass.async_add_executor_job(_work)
+            await self.hass.async_add_executor_job(
+                refresh_device_map, self.device
+            )
+            map_json = getattr(self.device, "mova_map_json", None)
+            if map_json is None:
+                return
+            record_key = map_json.get("end")
+            if record_key == self._mova_last_fetch and self._mova_image is not None:
+                return
+            image = await self.hass.async_add_executor_job(render_map_png, map_json)
+            if image:
+                self._mova_image = image
+                self._mova_last_fetch = record_key
         except Exception as ex:  # pragma: no cover - defensive
             _LOGGER.debug("MOVA map refresh failed: %s", ex)
-            return
-        if image:
-            self._mova_image = image
 
     async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
         if (

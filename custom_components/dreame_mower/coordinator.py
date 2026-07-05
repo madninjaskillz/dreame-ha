@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import generate_entity_id
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .dreame import DreameMowerDevice, DreameMowerProperty
+from .mova_map import is_mower_json_map, refresh_device_map
 from .dreame.resources import (
     CONSUMABLE_IMAGE,
 )
@@ -378,6 +379,16 @@ class DreameMowerDataUpdateCoordinator(DataUpdateCoordinator[DreameMowerDevice])
         self._two_factor_url = self._device.two_factor_url
 
         self._available = self._device and self._device.available
+
+        # Mowers that publish cleaning-record JSON (e.g. MOVA ViAX) have no
+        # protobuf map/segment data, so refresh the cloud map + last-run summary
+        # out of band (throttled) to feed the map camera and last-mow sensors.
+        if is_mower_json_map(self._device):
+            now = time.time()
+            if now - getattr(self, "_mova_last_refresh", 0) > 300:
+                self._mova_last_refresh = now
+                self.hass.async_add_executor_job(refresh_device_map, self._device)
+
         super().async_set_updated_data(self._device)
 
     @callback

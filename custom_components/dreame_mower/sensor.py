@@ -37,6 +37,7 @@ from .dreame.types import ATTR_ZONE_ID, ATTR_ZONE_ICON
 
 from .coordinator import DreameMowerDataUpdateCoordinator
 from .entity import DreameMowerEntity, DreameMowerEntityDescription
+from .mova_map import is_mower_json_map
 
 
 STREAM_STATUS_TO_ICON = {
@@ -314,6 +315,41 @@ SENSORS: tuple[DreameMowerSensorEntityDescription, ...] = (
         key="firmware_version",
         icon="mdi:chip",
         value_fn=lambda value, device: device.info.version,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    # Last-run telemetry for mowers that publish cleaning-record JSON (e.g. MOVA
+    # ViAX). Sourced from device.mova_last_mow (see mova_map / coordinator).
+    DreameMowerSensorEntityDescription(
+        key="last_mow_completed",
+        name="Last Mow Completed",
+        icon="mdi:calendar-check",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda value, device: (getattr(device, "mova_last_mow", None) or {}).get("completed"),
+        exists_fn=lambda description, device: is_mower_json_map(device),
+    ),
+    DreameMowerSensorEntityDescription(
+        key="last_mow_duration",
+        name="Last Mow Duration",
+        icon="mdi:timer-sand",
+        native_unit_of_measurement=UNIT_MINUTES,
+        value_fn=lambda value, device: (getattr(device, "mova_last_mow", None) or {}).get("duration_min"),
+        exists_fn=lambda description, device: is_mower_json_map(device),
+    ),
+    DreameMowerSensorEntityDescription(
+        key="last_mowed_area",
+        name="Last Mowed Area",
+        icon="mdi:grass",
+        native_unit_of_measurement=UNIT_AREA,
+        value_fn=lambda value, device: (getattr(device, "mova_last_mow", None) or {}).get("mowed_area"),
+        exists_fn=lambda description, device: is_mower_json_map(device),
+    ),
+    DreameMowerSensorEntityDescription(
+        key="last_mow_faults",
+        name="Last Mow Faults",
+        icon="mdi:alert-circle-outline",
+        value_fn=lambda value, device: (getattr(device, "mova_last_mow", None) or {}).get("fault_count"),
+        attrs_fn=lambda device: {"faults": (getattr(device, "mova_last_mow", None) or {}).get("faults")},
+        exists_fn=lambda description, device: is_mower_json_map(device),
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
 )
